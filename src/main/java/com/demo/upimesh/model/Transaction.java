@@ -16,6 +16,9 @@ public class Transaction {
     @Column(nullable = false, unique = true, length = 64)
     private String packetHash;
 
+    @Column(nullable = true, length = 36)
+    private String packetId;
+
     @Column(nullable = false)
     private String senderVpa;
 
@@ -51,6 +54,9 @@ public class Transaction {
 
     public String getPacketHash() { return packetHash; }
     public void setPacketHash(String packetHash) { this.packetHash = packetHash; }
+
+    public String getPacketId() { return packetId; }
+    public void setPacketId(String packetId) { this.packetId = packetId; }
 
     public String getSenderVpa() { return senderVpa; }
     public void setSenderVpa(String senderVpa) { this.senderVpa = senderVpa; }

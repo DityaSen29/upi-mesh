@@ -25,7 +25,7 @@ public class SettlementService {
     private TransactionRepository transactions;
 
     @Transactional
-    public Transaction settle(PaymentInstruction instruction, String packetHash,
+    public Transaction settle(PaymentInstruction instruction, String packetHash, String packetId,
             String bridgeNodeId, int hopCount) {
 
         // 1. Fetch the accounts from the database
@@ -48,7 +48,7 @@ public class SettlementService {
         if (sender.getBalance().compareTo(amount) < 0) {
             log.warn("Insufficient balance: {} has ₹{}, tried to send ₹{}",
                     sender.getVpa(), sender.getBalance(), amount);
-            return recordRejected(instruction, packetHash, bridgeNodeId, hopCount);
+            return recordRejected(instruction, packetHash, packetId, bridgeNodeId, hopCount);
         }
 
         sender.setBalance(sender.getBalance().subtract(amount));
@@ -61,6 +61,7 @@ public class SettlementService {
         // 6. Write the permanent receipt to the Transaction table
         Transaction tx = new Transaction();
         tx.setPacketHash(packetHash);
+        tx.setPacketId(packetId);
         tx.setSenderVpa(instruction.getSenderVpa());
         tx.setReceiverVpa(instruction.getReceiverVpa());
         tx.setAmount(amount);
@@ -78,10 +79,11 @@ public class SettlementService {
         return tx;
     }
 
-    private Transaction recordRejected(PaymentInstruction instruction, String packetHash,
+    private Transaction recordRejected(PaymentInstruction instruction, String packetHash, String packetId,
             String bridgeNodeId, int hopCount) {
         Transaction tx = new Transaction();
         tx.setPacketHash(packetHash);
+        tx.setPacketId(packetId);
         tx.setSenderVpa(instruction.getSenderVpa());
         tx.setReceiverVpa(instruction.getReceiverVpa());
         tx.setAmount(instruction.getAmount());

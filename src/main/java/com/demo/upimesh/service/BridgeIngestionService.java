@@ -57,7 +57,7 @@ public class BridgeIngestionService {
             }
 
             // 4. Settle the funds
-            Transaction tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
+            Transaction tx = settlement.settle(instruction, packetHash, packet.getPacketId(), bridgeNodeId, hopCount);
             return IngestResult.settled(packetHash, tx);
 
         } catch (Exception e) {

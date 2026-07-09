@@ -31,6 +31,7 @@ interface Account {
 
 interface Transaction {
   id: number;
+  packetId?: string;
   senderVpa: string;
   receiverVpa: string;
   amount: number;
@@ -755,6 +756,7 @@ export default function Dashboard() {
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-500 uppercase tracking-wider text-[10px]">
                     <th className="py-2 px-2">TXID</th>
+                    <th className="py-2 px-2">Packet ID</th>
                     <th className="py-2 px-2">Sender</th>
                     <th className="py-2 px-2">Receiver</th>
                     <th className="py-2 px-2 text-right">Amount</th>
@@ -768,6 +770,7 @@ export default function Dashboard() {
                   {transactions.map((tx) => (
                     <tr key={tx.id} className="hover:bg-slate-900/30 transition text-slate-300">
                       <td className="py-2.5 px-2 text-slate-500">{tx.id}</td>
+                      <td className="py-2.5 px-2 text-slate-400 font-semibold">{tx.packetId ? tx.packetId.substring(0, 8) : "unknown"}</td>
                       <td className="py-2.5 px-2 text-slate-400">{tx.senderVpa}</td>
                       <td className="py-2.5 px-2 text-slate-400">{tx.receiverVpa}</td>
                       <td className="py-2.5 px-2 text-right text-emerald-450 font-bold">INR {tx.amount.toFixed(2)}</td>
@@ -792,7 +795,7 @@ export default function Dashboard() {
 
                   {transactions.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="py-6 text-center text-slate-600 italic">
+                      <td colSpan={9} className="py-6 text-center text-slate-600 italic">
                         No transactions registered on settlement ledger.
                       </td>
                     </tr>
