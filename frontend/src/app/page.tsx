@@ -1,0 +1,584 @@
+"use client";
+
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Send,
+  Activity,
+  Play,
+  ArrowRight,
+  Lock,
+  User,
+  Wallet,
+  Terminal,
+  Layers,
+  RefreshCcw,
+  Network
+} from "lucide-react";
+
+interface Device {
+  deviceId: string;
+  hasInternet: boolean;
+  packetCount: number;
+  packetIds: string[];
+}
+
+interface Account {
+  vpa: string;
+  holderName: string;
+  balance: number;
+}
+
+interface Transaction {
+  id: number;
+  senderVpa: string;
+  receiverVpa: string;
+  amount: number;
+  status: string;
+  bridgeNodeId: string;
+  hopCount: number;
+  settledAt: string;
+}
+
+export default function Dashboard() {
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [idempotencyCacheSize, setIdempotencyCacheSize] = useState<number>(0);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+
+  // Form State
+  const [senderVpa, setSenderVpa] = useState<string>("alice@demo");
+  const [receiverVpa, setReceiverVpa] = useState<string>("bob@demo");
+  const [amount, setAmount] = useState<string>("500");
+  const [pin, setPin] = useState<string>("1234");
+  const [ttl, setTtl] = useState<number>(5);
+  const [startDevice, setStartDevice] = useState<string>("phone-alice");
+
+  // Console Logs
+  const [logs, setLogs] = useState<string[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
+
+  const logMessage = useCallback((message: string) => {
+    const timestamp = new Date().toLocaleTimeString();
+    setLogs((prev) => [`[${timestamp}] ${message}`, ...prev]);
+  }, []);
+
+  // Fetch states from backend
+  const refreshState = useCallback(async (isInitial = false) => {
+    try {
+      const meshResponse = await fetch("/api/mesh/state");
+      if (!meshResponse.ok) throw new Error("Failed to fetch mesh state");
+      const meshData = await meshResponse.json();
+      setDevices(meshData.devices || []);
+      setIdempotencyCacheSize(meshData.idempotencyCacheSize || 0);
+
+      const accountsResponse = await fetch("/api/accounts");
+      if (!accountsResponse.ok) throw new Error("Failed to fetch accounts");
+      const accountsData = await accountsResponse.json();
+      setAccounts(accountsData || []);
+
+      const txResponse = await fetch("/api/transactions");
+      if (!txResponse.ok) throw new Error("Failed to fetch transactions");
+      const txData = await txResponse.json();
+      setTransactions(txData || []);
+
+      if (isInitial) {
+        logMessage("Connected to simulator backend. Loaded topology and accounts.");
+      }
+    } catch (error) {
+      if (isInitial) {
+        logMessage("Error connecting to backend server. Make sure the Java API is running.");
+      }
+    }
+  }, [logMessage]);
+
+  useEffect(() => {
+    refreshState(true);
+    const interval = setInterval(() => {
+      refreshState();
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [refreshState]);
+
+  // Handle Injecting Packet
+  const handleInject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (senderVpa === receiverVpa) {
+      alert("Sender and Receiver VPA must be different.");
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const response = await fetch("/api/demo/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderVpa,
+          receiverVpa,
+          amount: parseFloat(amount),
+          pin,
+          ttl,
+          startDevice
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || `Status code ${response.status}`);
+      }
+      
+      const res = await response.json();
+      logMessage(`Injected packet at ${startDevice}. Packet ID: ${res.packetId.substring(0, 8)} (TTL: ${res.ttl})`);
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Failed to inject payment packet: ${err.message || err}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Run gossip simulation round
+  const handleGossip = async () => {
+    try {
+      const response = await fetch("/api/mesh/gossip", { method: "POST" });
+      if (!response.ok) throw new Error("Gossip action failed");
+      const res = await response.json();
+      logMessage(`Gossip round finished. Transfers: ${res.transfers}. Node queues: ${JSON.stringify(res.deviceCounts)}`);
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Gossip failed: ${err.message}`);
+    }
+  };
+
+  // Flush bridge nodes (upload packets to backend)
+  const handleFlush = async () => {
+    try {
+      const response = await fetch("/api/mesh/flush", { method: "POST" });
+      if (!response.ok) throw new Error("Upload action failed");
+      const res = await response.json();
+      logMessage(`Bridge ingestion complete. Attempted uploads: ${res.uploadsAttempted}`);
+      
+      res.results.forEach((upload: { bridgeNode: string; outcome: string; reason?: string }) => {
+        logMessage(`  Node: ${upload.bridgeNode} | Result: ${upload.outcome} ${upload.reason ? `(${upload.reason})` : ""}`);
+      });
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Bridge flush failed: ${err.message}`);
+    }
+  };
+
+  // Reset mesh state and backend cache
+  const handleReset = async () => {
+    try {
+      const response = await fetch("/api/mesh/reset", { method: "POST" });
+      if (!response.ok) throw new Error("Reset action failed");
+      logMessage("Cleared mesh simulation states and backend cache.");
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Reset failed: ${err.message}`);
+    }
+  };
+
+  const formatTime = (isoString: string) => {
+    try {
+      const date = new Date(isoString);
+      return date.toLocaleTimeString();
+    } catch {
+      return isoString;
+    }
+  };
+
+  // Maps coordinates for the 5 actual backend nodes
+  const getDevicePosition = (id: string) => {
+    const map: Record<string, { x: number; y: number }> = {
+      "phone-alice": { x: 20, y: 35 },
+      "phone-stranger1": { x: 45, y: 15 },
+      "phone-stranger2": { x: 45, y: 70 },
+      "phone-stranger3": { x: 70, y: 45 },
+      "phone-bridge": { x: 88, y: 45 }
+    };
+    return map[id] || { x: 50, y: 50 };
+  };
+
+  return (
+    <div className="flex flex-col flex-1 min-h-screen bg-[#07090e] text-slate-200">
+      <header className="sticky top-0 z-50 flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#090d16]/90 backdrop-blur-md">
+        <div className="flex items-center gap-3">
+          <Network className="w-5 h-5 text-emerald-500" />
+          <h1 className="text-sm font-mono tracking-wider font-bold text-slate-100">
+            UPI Offline Mesh Simulator // Controller
+          </h1>
+        </div>
+      </header>
+
+      <main className="flex-1 p-6 max-w-7xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        {/* Controls and Input */}
+        <div className="lg:col-span-4 flex flex-col gap-6">
+          
+          {/* Simulation Command Controls */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+              Simulation Actions
+            </h2>
+
+            <div className="grid grid-cols-1 gap-2.5">
+              <button
+                onClick={handleGossip}
+                className="w-full flex items-center justify-between px-4 py-2.5 rounded border border-emerald-900/35 bg-emerald-950/20 text-emerald-300 hover:bg-emerald-950/30 cursor-pointer transition text-xs font-mono font-medium"
+              >
+                <span>Run Gossip Round</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                onClick={handleFlush}
+                className="w-full flex items-center justify-between px-4 py-2.5 rounded border border-slate-800 bg-slate-905 hover:bg-slate-800 text-slate-200 cursor-pointer transition text-xs font-mono font-medium"
+              >
+                <span>Bridges Upload to Backend</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                onClick={handleReset}
+                className="w-full flex items-center justify-between px-4 py-2 rounded border border-rose-950/40 bg-rose-950/10 hover:bg-rose-950/20 text-rose-400 cursor-pointer transition text-xs font-mono font-medium"
+              >
+                <span>Reset Simulation</span>
+                <RefreshCcw className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Form to inject packets */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+              Inject Payment Packet
+            </h2>
+
+            <form onSubmit={handleInject} className="flex flex-col gap-3.5 text-xs font-mono">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-slate-400">Sender VPA (Offline)</label>
+                <div className="relative">
+                  <User className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-500" />
+                  <select
+                    value={senderVpa}
+                    onChange={(e) => setSenderVpa(e.target.value)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 pl-9 pr-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
+                  >
+                    <option value="alice@demo">alice@demo (Alice)</option>
+                    <option value="bob@demo">bob@demo (Bob)</option>
+                    <option value="carol@demo">carol@demo (Carol)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-slate-400">Receiver VPA</label>
+                <div className="relative">
+                  <User className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-500" />
+                  <select
+                    value={receiverVpa}
+                    onChange={(e) => setReceiverVpa(e.target.value)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 pl-9 pr-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
+                  >
+                    <option value="bob@demo">bob@demo (Bob)</option>
+                    <option value="carol@demo">carol@demo (Carol)</option>
+                    <option value="alice@demo">alice@demo (Alice)</option>
+                    <option value="dave@demo">dave@demo (Dave)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-slate-400">Amount (INR)</label>
+                  <input
+                    type="number"
+                    required
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-slate-400">Security PIN</label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={4}
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none tracking-widest focus:border-slate-700"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-slate-400">Packet TTL</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={ttl}
+                    onChange={(e) => setTtl(parseInt(e.target.value) || 5)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-slate-400">Injection Node</label>
+                  <select
+                    value={startDevice}
+                    onChange={(e) => setStartDevice(e.target.value)}
+                    className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
+                  >
+                    <option value="phone-alice">phone-alice</option>
+                    <option value="phone-stranger1">phone-stranger1</option>
+                    <option value="phone-stranger2">phone-stranger2</option>
+                    <option value="phone-stranger3">phone-stranger3</option>
+                    <option value="phone-bridge">phone-bridge</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full mt-2 py-2.5 px-4 rounded bg-emerald-500 hover:bg-emerald-600 active:scale-[0.98] text-slate-950 font-bold tracking-wider cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {isSubmitting ? (
+                  <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" /> Inject Payment
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+
+        {/* Dashboard Visualization */}
+        <div className="lg:col-span-8 flex flex-col gap-6">
+
+          {/* Network Visualizer Panel */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+                Network Topology Visualizer
+              </h2>
+            </div>
+
+            {/* Custom SVG node rendering */}
+            <div className="relative h-64 border border-slate-800/60 bg-[#07090e] rounded-lg overflow-hidden flex items-center justify-center">
+              
+              <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-20">
+                {/* Connections to represent actual simulator links */}
+                <line x1="20%" y1="35%" x2="45%" y2="15%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
+                <line x1="20%" y1="35%" x2="45%" y2="70%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
+                <line x1="45%" y1="15%" x2="70%" y2="45%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
+                <line x1="45%" y1="70%" x2="70%" y2="45%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
+                <line x1="45%" y1="15%" x2="45%" y2="70%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
+                <line x1="70%" y1="45%" x2="88%" y2="45%" stroke="#10b981" strokeWidth="2" />
+              </svg>
+
+              {devices.map((device) => {
+                const pos = getDevicePosition(device.deviceId);
+                const isSelected = selectedDevice === device.deviceId;
+                return (
+                  <div
+                    key={device.deviceId}
+                    style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                    onClick={() => setSelectedDevice(isSelected ? null : device.deviceId)}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 p-2 rounded border cursor-pointer transition select-none flex flex-col gap-1 items-center ${
+                      isSelected 
+                        ? "bg-slate-900 border-emerald-400 shadow-md scale-105 z-10" 
+                        : "bg-[#0c0f17] hover:bg-slate-900 border-slate-800"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-2.5 h-2.5 rounded-full ${device.hasInternet ? "bg-emerald-500" : "bg-slate-500"}`} />
+                      <span className="font-mono text-[10px] font-bold text-slate-100">{device.deviceId}</span>
+                    </div>
+
+                    <div className="flex gap-1 items-center">
+                      <Layers className="w-3 h-3 text-slate-500" />
+                      <span className="text-[9px] font-mono text-slate-400">
+                        {device.packetCount} packets
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {devices.length === 0 && (
+                <div className="flex items-center gap-2 text-slate-500 font-mono text-xs">
+                  <Activity className="w-4 h-4 animate-spin text-slate-600" /> Connecting to network...
+                </div>
+              )}
+            </div>
+
+            {selectedDevice && (
+              <div className="p-4 rounded bg-slate-900 border border-slate-800 flex flex-col gap-2 font-mono text-xs">
+                <div className="flex justify-between border-b border-slate-800 pb-1.5">
+                  <span className="font-bold text-slate-300">Node Inspector: {selectedDevice}</span>
+                  <button 
+                    onClick={() => setSelectedDevice(null)} 
+                    className="text-slate-500 hover:text-slate-300"
+                  >
+                    Close
+                  </button>
+                </div>
+                {(() => {
+                  const node = devices.find(d => d.deviceId === selectedDevice);
+                  if (!node) return <p className="text-slate-500">Node not found.</p>;
+                  return (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-slate-500">Gateway Status:</span>
+                        <p className={`font-bold ${node.hasInternet ? "text-emerald-400" : "text-slate-400"}`}>
+                          {node.hasInternet ? "Online (4G Gateway)" : "Offline (Mesh Node)"}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Packet Load:</span>
+                        <p className="font-bold text-slate-200">{node.packetCount} packets</p>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-slate-500">Held Packet IDs:</span>
+                        {node.packetIds.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {node.packetIds.map(id => (
+                              <span key={id} className="px-1.5 py-0.5 bg-slate-950 border border-slate-800 text-emerald-450 rounded text-[10px]">
+                                {id}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-slate-600 italic">Queue is empty.</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+
+          {/* Account Balances Grid */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+              Account Registry
+            </h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              {accounts.map((acc) => (
+                <div key={acc.vpa} className="p-3.5 rounded bg-[#07090e] border border-slate-850 flex flex-col gap-1.5 font-mono">
+                  <div className="flex flex-col text-[10px] text-slate-500">
+                    <span className="font-semibold text-slate-400">{acc.holderName}</span>
+                    <span className="text-[9px] mt-0.5">{acc.vpa}</span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-100 mt-1">
+                    INR {acc.balance.toFixed(2)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Transaction Ledger Table */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+              Settlement Ledger
+            </h2>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-[11px] font-mono text-left">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-500 uppercase tracking-wider text-[10px]">
+                    <th className="py-2 px-2">TXID</th>
+                    <th className="py-2 px-2">Sender</th>
+                    <th className="py-2 px-2">Receiver</th>
+                    <th className="py-2 px-2 text-right">Amount</th>
+                    <th className="py-2 px-2 text-center">Status</th>
+                    <th className="py-2 px-2 text-center">Bridge</th>
+                    <th className="py-2 px-2 text-center">Hops</th>
+                    <th className="py-2 px-2 text-right">Settled</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-850">
+                  {transactions.map((tx) => (
+                    <tr key={tx.id} className="hover:bg-slate-900/30 transition text-slate-300">
+                      <td className="py-2.5 px-2 text-slate-500">{tx.id}</td>
+                      <td className="py-2.5 px-2 text-slate-400">{tx.senderVpa}</td>
+                      <td className="py-2.5 px-2 text-slate-400">{tx.receiverVpa}</td>
+                      <td className="py-2.5 px-2 text-right text-emerald-405 font-bold">INR {tx.amount.toFixed(2)}</td>
+                      <td className="py-2.5 px-2 text-center">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold border inline-block ${
+                            tx.status === "SETTLED"
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                              : tx.status === "REJECTED"
+                              ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                              : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                          }`}
+                        >
+                          {tx.status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-center text-slate-405">{tx.bridgeNodeId}</td>
+                      <td className="py-2.5 px-2 text-center text-slate-202">{tx.hopCount}</td>
+                      <td className="py-2.5 px-2 text-right text-slate-500">{formatTime(tx.settledAt)}</td>
+                    </tr>
+                  ))}
+
+                  {transactions.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-6 text-center text-slate-600 italic">
+                        No transactions registered on settlement ledger.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Activity Console Log */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider">
+                System Console Log
+              </h2>
+              <button 
+                onClick={() => setLogs([])}
+                className="text-[10px] font-mono hover:text-slate-200 text-slate-500 cursor-pointer"
+              >
+                Clear Log
+              </button>
+            </div>
+
+            <div className="h-44 rounded bg-[#07090e] border border-slate-850 p-4 font-mono text-[10.5px] leading-relaxed text-emerald-500 overflow-y-auto flex flex-col-reverse gap-1">
+              {logs.map((log, index) => (
+                <div key={index} className="whitespace-pre-wrap select-text">
+                  {log}
+                </div>
+              ))}
+              {logs.length === 0 && (
+                <p className="text-slate-600 italic">Console output loaded.</p>
+              )}
+            </div>
+          </div>
+
+        </div>
+
+      </main>
+
+      <footer className="mt-auto py-6 border-t border-slate-900 bg-[#07090e] text-center font-mono text-[9px] text-slate-650 uppercase">
+        UPI Offline Mesh Network Simulation // Encrypted with RSA-2048
+      </footer>
+    </div>
+  );
+}

@@ -7,6 +7,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 public class DashboardController {
     @GetMapping("/")
     public String home() {
-        return "dashboard";
+        return "redirect:http://localhost:3000";
     }
 }
