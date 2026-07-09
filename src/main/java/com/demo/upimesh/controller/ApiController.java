@@ -92,6 +92,12 @@ public class ApiController {
     public Map<String, Object> meshReset() {
         mesh.resetMesh();
         idempotency.clear();
+        txRepo.deleteAll();
+        accountRepo.deleteAll();
+        accountRepo.save(new Account("alice@demo", "Alice",   new BigDecimal("5000.00")));
+        accountRepo.save(new Account("bob@demo",   "Bob",     new BigDecimal("1000.00")));
+        accountRepo.save(new Account("carol@demo", "Carol",   new BigDecimal("2500.00")));
+        accountRepo.save(new Account("dave@demo",  "Dave",    new BigDecimal("500.00")));
         return Map.of("status", "cleared");
     }
 
