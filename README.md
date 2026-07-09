@@ -5,10 +5,11 @@ This project is an interactive end-to-end simulator of a peer-to-peer (P2P) offl
 In regions with poor network infrastructure, sending digital payments directly to a bank server is impossible. This system demonstrates how payments can be securely signed on an offline phone, shared locally using P2P Bluetooth/Wi-Fi Direct hops (gossiping) across nearby devices, and eventually uploaded to the bank by any device that crosses into a 4G/Wi-Fi zone.
 
 ---
-
+![alt text](image.png)
 ## Technical Features
 
 *   **Offline Cryptographic Signing**: Payments are locally signed and encrypted on the client device using RSA-2048 public keys before being packaged into a mesh envelope. Intermediate mesh nodes can carry and route the packet but cannot decrypt or tamper with the payload.
+*   **Dynamic Radial Topology Visualizer**: A math-based circular SVG visualizer that dynamically distributes nodes around a circle based on the active node count, displaying Bluetooth peer links and direct 4G uplinks cleanly.
 *   **P2P Gossip Simulation**: Multi-hop gossiping simulation engine that mimics mesh network range limits and transfers transaction envelopes hop-by-hop.
 *   **Secure Ingestion Engine**: An idempotent Spring Boot settlement backend that prevents double-spending, verifies SHA-256 pin hashes, and drops replayed or stale packets.
 *   **Dynamic Account & Node Provisioner**: Real-time forms to register custom accounts in PostgreSQL and add custom virtual devices (with toggles for 4G gateways).
@@ -115,8 +116,10 @@ Offline banking introduces severe security risks: tampering, double-spending, an
 
 Once both servers are running, follow this flow to simulate an offline transaction:
 
-1.  **Compose Transaction**: In the payment form, select `alice@demo` as sender, `bob@demo` as receiver, enter `500` as the amount, choose `phone-alice` as the starting node, and click **Inject Payment**. This generates a new client-side encrypted payment envelope.
-2.  **Simulate P2P Gossip**: Click **Run Gossip Round** to gossip the transaction packet between offline stranger devices over simulated local peer-to-peer Bluetooth connections. Run 2-3 gossip rounds until the packet reaches the internet-enabled gateway node (`phone-stranger-4g`).
-3.  **Ingest & Settle**: Click **Bridges Upload to Backend** to upload the packet from the gateway node to the bank's REST backend API.
-4.  **Ledger Validation**: View the **Settlement Ledger** table to verify the transaction has successfully settled, displaying the original **Packet ID** to prove end-to-end trace mapping.
-5.  **Clean Slate Reset**: Click **Reset Simulation** to clear transaction history, custom nodes/accounts, and restore default seeded account balances in PostgreSQL.
+1.  **Observe Topology**: Look at the **Network Topology Visualizer**. Notice the **4G Cell Tower** at the top center. The node **`phone-stranger-4g`** (colored green) is the *only* node directly connected to the tower with a solid blue line. All other nodes (`phone-alice`, etc.) are offline and connected only to each other via dotted mesh lines.
+2.  **Compose Transaction**: In the sidebar, select `alice@demo` as sender, `bob@demo` as receiver, enter `500` as the amount, choose `phone-alice` as the start node, and click **Inject Payment**.
+3.  **Inspect Node**: Click on `phone-alice` on the map. Notice its packet queue now holds `1 packets` containing a UUID.
+4.  **Simulate Hops**: Click **Run Gossip Round** in the sidebar. This simulates Bluetooth ranges connecting, transferring the packet through the mesh. Click it 2 or 3 times until the packet traverses from Alice, through the strangers, and lands in the queue of `phone-stranger-4g`.
+5.  **Direct Ingestion**: Click **Bridges Upload to Backend**. This instructs the online stranger node to upload the transaction to the Cell Tower.
+6.  **Ledger Validation**: Scroll down to the **Settlement Ledger**. You will see the transaction settled successfully, displaying a matching **Packet ID** that links it directly to the mesh packet.
+7.  **System Reset**: Click **Reset Simulation** to clear the ledger, remove custom provisioned nodes, and restore the postgres database to default seeded balances.
