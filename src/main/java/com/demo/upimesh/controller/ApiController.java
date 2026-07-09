@@ -105,6 +105,44 @@ public class ApiController {
         return ResponseEntity.ok(r);
     }
 
+    @PostMapping("/accounts")
+    public ResponseEntity<?> createAccount(@RequestBody Account account) {
+        if (account.getVpa() == null || account.getVpa().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("VPA cannot be empty");
+        }
+        if (accountRepo.existsById(account.getVpa())) {
+            return ResponseEntity.badRequest().body("VPA " + account.getVpa() + " is already registered.");
+        }
+        if (account.getHolderName() == null || account.getHolderName().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("Holder name cannot be empty");
+        }
+        if (account.getBalance() == null || account.getBalance().compareTo(BigDecimal.ZERO) < 0) {
+            return ResponseEntity.badRequest().body("Balance must be a positive number");
+        }
+        
+        Account saved = accountRepo.save(account);
+        return ResponseEntity.ok(saved);
+    }
+
+    @PostMapping("/mesh/devices")
+    public ResponseEntity<?> createDevice(@RequestBody Map<String, Object> req) {
+        String deviceId = (String) req.get("deviceId");
+        Boolean hasInternet = (Boolean) req.get("hasInternet");
+
+        if (deviceId == null || deviceId.trim().isEmpty()) {
+            return ResponseEntity.badRequest().body("Device ID cannot be empty");
+        }
+
+        deviceId = deviceId.toLowerCase().replaceAll("\\s+", "-");
+
+        try {
+            mesh.addDevice(deviceId, hasInternet != null && hasInternet);
+            return ResponseEntity.ok(Map.of("deviceId", deviceId, "hasInternet", hasInternet != null && hasInternet));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     @GetMapping("/accounts")
     public List<Account> listAccounts() { return accountRepo.findAll(); }
 

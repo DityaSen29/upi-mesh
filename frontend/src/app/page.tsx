@@ -12,7 +12,8 @@ import {
   Terminal,
   Layers,
   RefreshCcw,
-  Network
+  Network,
+  Plus
 } from "lucide-react";
 
 interface Device {
@@ -45,7 +46,7 @@ export default function Dashboard() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
-  // Form State
+  // Transaction Form State
   const [senderVpa, setSenderVpa] = useState<string>("alice@demo");
   const [receiverVpa, setReceiverVpa] = useState<string>("bob@demo");
   const [amount, setAmount] = useState<string>("500");
@@ -53,9 +54,18 @@ export default function Dashboard() {
   const [ttl, setTtl] = useState<number>(5);
   const [startDevice, setStartDevice] = useState<string>("phone-alice");
 
+  // Custom Creator Forms State
+  const [newHolderName, setNewHolderName] = useState<string>("");
+  const [newVpa, setNewVpa] = useState<string>("");
+  const [newBalance, setNewBalance] = useState<string>("");
+  const [newDeviceId, setNewDeviceId] = useState<string>("");
+  const [newHasInternet, setNewHasInternet] = useState<boolean>(false);
+
   // Console Logs
   const [logs, setLogs] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isCreatingAccount, setIsCreatingAccount] = useState<boolean>(false);
+  const [isCreatingDevice, setIsCreatingDevice] = useState<boolean>(false);
   const [selectedDevice, setSelectedDevice] = useState<string | null>(null);
 
   const logMessage = useCallback((message: string) => {
@@ -69,7 +79,8 @@ export default function Dashboard() {
       const meshResponse = await fetch("/api/mesh/state");
       if (!meshResponse.ok) throw new Error("Failed to fetch mesh state");
       const meshData = await meshResponse.json();
-      setDevices(meshData.devices || []);
+      const loadedDevices: Device[] = meshData.devices || [];
+      setDevices(loadedDevices);
       setIdempotencyCacheSize(meshData.idempotencyCacheSize || 0);
 
       const accountsResponse = await fetch("/api/accounts");
@@ -82,6 +93,23 @@ export default function Dashboard() {
       const txData = await txResponse.json();
       setTransactions(txData || []);
 
+      // Autofill VPA and Device selectors if defaults change/unselected
+      if (accountsData && accountsData.length > 0) {
+        const hasSender = accountsData.some((a: Account) => a.vpa === senderVpa);
+        if (!hasSender) setSenderVpa(accountsData[0].vpa);
+
+        const hasReceiver = accountsData.some((a: Account) => a.vpa === receiverVpa);
+        if (!hasReceiver) {
+          const next = accountsData.find((a: Account) => a.vpa !== senderVpa) || accountsData[0];
+          setReceiverVpa(next.vpa);
+        }
+      }
+
+      if (loadedDevices.length > 0) {
+        const hasStart = loadedDevices.some((d) => d.deviceId === startDevice);
+        if (!hasStart) setStartDevice(loadedDevices[0].deviceId);
+      }
+
       if (isInitial) {
         logMessage("Connected to simulator backend. Loaded topology and accounts.");
       }
@@ -90,7 +118,7 @@ export default function Dashboard() {
         logMessage("Error connecting to backend server. Make sure the Java API is running.");
       }
     }
-  }, [logMessage]);
+  }, [senderVpa, receiverVpa, startDevice, logMessage]);
 
   useEffect(() => {
     refreshState(true);
@@ -137,6 +165,72 @@ export default function Dashboard() {
     }
   };
 
+  // Handle Creating Account
+  const handleAddAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newVpa.trim() || !newHolderName.trim() || !newBalance.trim()) return;
+    setIsCreatingAccount(true);
+    try {
+      const response = await fetch("/api/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vpa: newVpa.trim(),
+          holderName: newHolderName.trim(),
+          balance: parseFloat(newBalance)
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || `Status code ${response.status}`);
+      }
+
+      const res = await response.json();
+      logMessage(`Created account: VPA ${res.vpa} for ${res.holderName} (Starting: INR ${res.balance.toFixed(2)})`);
+      setNewVpa("");
+      setNewHolderName("");
+      setNewBalance("");
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Failed to create account: ${err.message || err}`);
+    } finally {
+      setIsCreatingAccount(false);
+    }
+  };
+
+  // Handle Provisioning Device
+  const handleAddDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDeviceId.trim()) return;
+    setIsCreatingDevice(true);
+    try {
+      const response = await fetch("/api/mesh/devices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: newDeviceId.trim(),
+          hasInternet: newHasInternet
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || `Status code ${response.status}`);
+      }
+
+      const res = await response.json();
+      logMessage(`Provisioned device: ID ${res.deviceId} (Gateway Mode: ${res.hasInternet ? "Enabled" : "Disabled"})`);
+      setNewDeviceId("");
+      setNewHasInternet(false);
+      refreshState();
+    } catch (err: any) {
+      logMessage(`Failed to provision device: ${err.message || err}`);
+    } finally {
+      setIsCreatingDevice(false);
+    }
+  };
+
   // Run gossip simulation round
   const handleGossip = async () => {
     try {
@@ -150,7 +244,7 @@ export default function Dashboard() {
     }
   };
 
-  // Flush bridge nodes (upload packets to backend)
+  // Flush bridge nodes
   const handleFlush = async () => {
     try {
       const response = await fetch("/api/mesh/flush", { method: "POST" });
@@ -188,16 +282,15 @@ export default function Dashboard() {
     }
   };
 
-  // Maps coordinates for the 5 actual backend nodes
-  const getDevicePosition = (id: string) => {
-    const map: Record<string, { x: number; y: number }> = {
-      "phone-alice": { x: 20, y: 35 },
-      "phone-stranger1": { x: 45, y: 15 },
-      "phone-stranger2": { x: 45, y: 70 },
-      "phone-stranger3": { x: 70, y: 45 },
-      "phone-bridge": { x: 88, y: 45 }
+  // Computes circular positions dynamically based on index and total node count
+  const getDevicePosition = (index: number, total: number) => {
+    if (total === 1) return { x: 50, y: 50 };
+    // Divide the full circle (2 * PI) evenly. Shift by -PI/2 so first node starts at top center.
+    const angle = (index / total) * 2 * Math.PI - Math.PI / 2;
+    return {
+      x: 50 + 35 * Math.cos(angle),
+      y: 50 + 35 * Math.sin(angle)
     };
-    return map[id] || { x: 50, y: 50 };
   };
 
   return (
@@ -265,9 +358,9 @@ export default function Dashboard() {
                     onChange={(e) => setSenderVpa(e.target.value)}
                     className="w-full bg-[#07090e] border border-slate-800 rounded py-2 pl-9 pr-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
                   >
-                    <option value="alice@demo">alice@demo (Alice)</option>
-                    <option value="bob@demo">bob@demo (Bob)</option>
-                    <option value="carol@demo">carol@demo (Carol)</option>
+                    {accounts.map((a) => (
+                      <option key={a.vpa} value={a.vpa}>{a.vpa} ({a.holderName})</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -281,10 +374,9 @@ export default function Dashboard() {
                     onChange={(e) => setReceiverVpa(e.target.value)}
                     className="w-full bg-[#07090e] border border-slate-800 rounded py-2 pl-9 pr-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
                   >
-                    <option value="bob@demo">bob@demo (Bob)</option>
-                    <option value="carol@demo">carol@demo (Carol)</option>
-                    <option value="alice@demo">alice@demo (Alice)</option>
-                    <option value="dave@demo">dave@demo (Dave)</option>
+                    {accounts.map((a) => (
+                      <option key={a.vpa} value={a.vpa}>{a.vpa} ({a.holderName})</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -334,11 +426,9 @@ export default function Dashboard() {
                     onChange={(e) => setStartDevice(e.target.value)}
                     className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700 cursor-pointer"
                   >
-                    <option value="phone-alice">phone-alice</option>
-                    <option value="phone-stranger1">phone-stranger1</option>
-                    <option value="phone-stranger2">phone-stranger2</option>
-                    <option value="phone-stranger3">phone-stranger3</option>
-                    <option value="phone-bridge">phone-bridge</option>
+                    {devices.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>{d.deviceId}</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -358,6 +448,90 @@ export default function Dashboard() {
               </button>
             </form>
           </div>
+
+          {/* Registration and Provisioning Forms */}
+          <div className="p-5 rounded-lg border border-slate-800 bg-[#0e1320] flex flex-col gap-5">
+            
+            {/* Account registration */}
+            <div className="flex flex-col gap-3">
+              <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider border-b border-slate-850 pb-2">
+                Register Custom Account
+              </h2>
+              <form onSubmit={handleAddAccount} className="flex flex-col gap-2.5 text-xs font-mono">
+                <input
+                  type="text"
+                  required
+                  placeholder="Holder Name (e.g. David)"
+                  value={newHolderName}
+                  onChange={(e) => setNewHolderName(e.target.value)}
+                  className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="VPA Identifier (e.g. david@demo)"
+                  value={newVpa}
+                  onChange={(e) => setNewVpa(e.target.value)}
+                  className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                />
+                <input
+                  type="number"
+                  required
+                  placeholder="Starting Balance (INR)"
+                  value={newBalance}
+                  onChange={(e) => setNewBalance(e.target.value)}
+                  className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                />
+                <button
+                  type="submit"
+                  disabled={isCreatingAccount}
+                  className="w-full py-2 px-3 rounded bg-slate-800 hover:bg-slate-750 text-slate-200 cursor-pointer flex items-center justify-center gap-1.5 font-bold transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Create Account
+                </button>
+              </form>
+            </div>
+
+            {/* Device provisioning */}
+            <div className="flex flex-col gap-3">
+              <h2 className="text-xs font-mono font-bold text-slate-400 uppercase tracking-wider border-b border-slate-850 pb-2">
+                Provision Custom Node
+              </h2>
+              <form onSubmit={handleAddDevice} className="flex flex-col gap-3 text-xs font-mono">
+                <input
+                  type="text"
+                  required
+                  placeholder="Device Name (e.g. phone-david)"
+                  value={newDeviceId}
+                  onChange={(e) => setNewDeviceId(e.target.value)}
+                  className="w-full bg-[#07090e] border border-slate-800 rounded py-2 px-3 text-slate-200 outline-none focus:border-slate-700"
+                />
+                
+                <div className="flex items-center justify-between py-1">
+                  <label className="text-slate-400 cursor-pointer select-none" htmlFor="gateway-checkbox">
+                    4G Internet Gateway
+                  </label>
+                  <input
+                    type="checkbox"
+                    id="gateway-checkbox"
+                    checked={newHasInternet}
+                    onChange={(e) => setNewHasInternet(e.target.checked)}
+                    className="w-4 h-4 cursor-pointer accent-emerald-500 rounded bg-[#07090e] border-slate-800"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isCreatingDevice}
+                  className="w-full py-2 px-3 rounded bg-slate-800 hover:bg-slate-750 text-slate-200 cursor-pointer flex items-center justify-center gap-1.5 font-bold transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Provision Node
+                </button>
+              </form>
+            </div>
+
+          </div>
+
         </div>
 
         {/* Dashboard Visualization */}
@@ -374,18 +548,30 @@ export default function Dashboard() {
             {/* Custom SVG node rendering */}
             <div className="relative h-64 border border-slate-800/60 bg-[#07090e] rounded-lg overflow-hidden flex items-center justify-center">
               
-              <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-20">
-                {/* Connections to represent actual simulator links */}
-                <line x1="20%" y1="35%" x2="45%" y2="15%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
-                <line x1="20%" y1="35%" x2="45%" y2="70%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
-                <line x1="45%" y1="15%" x2="70%" y2="45%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
-                <line x1="45%" y1="70%" x2="70%" y2="45%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
-                <line x1="45%" y1="15%" x2="45%" y2="70%" stroke="#10b981" strokeWidth="2" strokeDasharray="3 3" />
-                <line x1="70%" y1="45%" x2="88%" y2="45%" stroke="#10b981" strokeWidth="2" />
+              <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                {/* Dynamically connecting circular nodes to represent link limits */}
+                {devices.map((device, index) => {
+                  if (devices.length <= 1) return null;
+                  const start = getDevicePosition(index, devices.length);
+                  const end = getDevicePosition((index + 1) % devices.length, devices.length);
+                  return (
+                    <line
+                      key={`link-${index}`}
+                      x1={`${start.x}%`}
+                      y1={`${start.y}%`}
+                      x2={`${end.x}%`}
+                      y2={`${end.y}%`}
+                      stroke="#10b981"
+                      strokeWidth="1.5"
+                      strokeDasharray="4 4"
+                      className="opacity-20"
+                    />
+                  );
+                })}
               </svg>
 
-              {devices.map((device) => {
-                const pos = getDevicePosition(device.deviceId);
+              {devices.map((device, index) => {
+                const pos = getDevicePosition(index, devices.length);
                 const isSelected = selectedDevice === device.deviceId;
                 return (
                   <div

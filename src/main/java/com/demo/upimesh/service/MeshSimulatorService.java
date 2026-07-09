@@ -30,6 +30,14 @@ public class MeshSimulatorService {
         return devices.get(id);
     }
 
+    public void addDevice(String deviceId, boolean hasInternet) {
+        if (devices.containsKey(deviceId)) {
+            throw new IllegalArgumentException("Device already exists: " + deviceId);
+        }
+        devices.put(deviceId, new VirtualDevice(deviceId, hasInternet));
+        log.info("Device {} added dynamically (hasInternet={})", deviceId, hasInternet);
+    }
+
     public void inject(String senderDeviceId, MeshPacket packet) {
         VirtualDevice sender = devices.get(senderDeviceId);
         if (sender == null)
@@ -94,9 +102,12 @@ public class MeshSimulatorService {
     }
 
     public void resetMesh() {
-        for (VirtualDevice d : devices.values()) {
-            d.clear();
-        }
+        devices.clear();
+        devices.put("phone-alice", new VirtualDevice("phone-alice", false));
+        devices.put("phone-stranger1", new VirtualDevice("phone-stranger1", false));
+        devices.put("phone-stranger2", new VirtualDevice("phone-stranger2", false));
+        devices.put("phone-stranger3", new VirtualDevice("phone-stranger3", false));
+        devices.put("phone-bridge", new VirtualDevice("phone-bridge", true));
     }
 
     // Java 'records' are just quick, immutable data classes
