@@ -282,15 +282,27 @@ export default function Dashboard() {
     }
   };
 
-  // Computes circular positions dynamically based on index and total node count
+  // Computes circular coordinates. Shuffled down to `58%` center to leave `12%` top for Cell Tower
   const getDevicePosition = (index: number, total: number) => {
-    if (total === 1) return { x: 50, y: 50 };
-    // Divide the full circle (2 * PI) evenly. Shift by -PI/2 so first node starts at top center.
+    if (total === 1) return { x: 50, y: 58 };
     const angle = (index / total) * 2 * Math.PI - Math.PI / 2;
     return {
-      x: 50 + 35 * Math.cos(angle),
-      y: 50 + 35 * Math.sin(angle)
+      x: 50 + 28 * Math.cos(angle),
+      y: 58 + 28 * Math.sin(angle)
     };
+  };
+
+  // Identifies peer nodes adjacent to the given device on the topology circle
+  const getPeers = (deviceId: string) => {
+    const idx = devices.findIndex(d => d.deviceId === deviceId);
+    if (idx === -1 || devices.length <= 1) return "None";
+    if (devices.length === 2) {
+      const otherIdx = idx === 0 ? 1 : 0;
+      return devices[otherIdx].deviceId;
+    }
+    const p1 = devices[(idx - 1 + devices.length) % devices.length].deviceId;
+    const p2 = devices[(idx + 1) % devices.length].deviceId;
+    return `${p1}, ${p2}`;
   };
 
   return (
@@ -546,10 +558,28 @@ export default function Dashboard() {
             </div>
 
             {/* Custom SVG node rendering */}
-            <div className="relative h-64 border border-slate-800/60 bg-[#07090e] rounded-lg overflow-hidden flex items-center justify-center">
+            <div className="relative h-80 border border-slate-800/60 bg-[#07090e] rounded-t-lg overflow-hidden flex items-center justify-center">
               
               <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                {/* Dynamically connecting circular nodes to represent link limits */}
+                {/* 4G Cell Uplink: Draw solid line from Cell Tower to bridge nodes */}
+                {devices.map((device, index) => {
+                  if (!device.hasInternet) return null;
+                  const pos = getDevicePosition(index, devices.length);
+                  return (
+                    <line
+                      key={`internet-${device.deviceId}`}
+                      x1="50%"
+                      y1="12%"
+                      x2={`${pos.x}%`}
+                      y2={`${pos.y}%`}
+                      stroke="#38bdf8"
+                      strokeWidth="2"
+                      className="opacity-75"
+                    />
+                  );
+                })}
+
+                {/* Bluetooth Mesh Link: Connect adjacent nodes in a circle */}
                 {devices.map((device, index) => {
                   if (devices.length <= 1) return null;
                   const start = getDevicePosition(index, devices.length);
@@ -570,6 +600,16 @@ export default function Dashboard() {
                 })}
               </svg>
 
+              {/* Static 4G Cell Tower Node */}
+              <div
+                style={{ left: "50%", top: "12%" }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 p-2 rounded border border-sky-500 bg-sky-950/20 shadow-md shadow-sky-500/10 flex flex-col items-center gap-1"
+              >
+                <span className="font-mono text-[9px] font-bold text-sky-400">4G Cell Tower / Bank Server</span>
+                <span className="text-[8px] font-mono text-sky-500 font-medium">Uplink Gateway</span>
+              </div>
+
+              {/* Node Placements */}
               {devices.map((device, index) => {
                 const pos = getDevicePosition(index, devices.length);
                 const isSelected = selectedDevice === device.deviceId;
@@ -606,6 +646,26 @@ export default function Dashboard() {
               )}
             </div>
 
+            {/* Map Legend */}
+            <div className="flex flex-wrap gap-4 items-center justify-center p-3 border-t border-slate-800 bg-[#07090e]/40 rounded-b-lg text-[9.5px] font-mono text-slate-500">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                <span>Online Gateway (4G)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-slate-500 inline-block" />
+                <span>Offline Node (Mesh)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 h-0 border-t-2 border-sky-400 inline-block" />
+                <span>4G Cellular Link (Internet)</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-4 h-0 border-t border-dashed border-emerald-500 inline-block" />
+                <span>Bluetooth Mesh Link (Local P2P)</span>
+              </div>
+            </div>
+
             {selectedDevice && (
               <div className="p-4 rounded bg-slate-900 border border-slate-800 flex flex-col gap-2 font-mono text-xs">
                 <div className="flex justify-between border-b border-slate-800 pb-1.5">
@@ -627,6 +687,16 @@ export default function Dashboard() {
                         <p className={`font-bold ${node.hasInternet ? "text-emerald-400" : "text-slate-400"}`}>
                           {node.hasInternet ? "Online (4G Gateway)" : "Offline (Mesh Node)"}
                         </p>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Cell Tower Connection:</span>
+                        <p className={`font-bold ${node.hasInternet ? "text-sky-450" : "text-slate-500"}`}>
+                          {node.hasInternet ? "Connected (Uplink Active)" : "Disconnected (Routing Needed)"}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Bluetooth Mesh Peers:</span>
+                        <p className="font-bold text-slate-300">{getPeers(node.deviceId)}</p>
                       </div>
                       <div>
                         <span className="text-slate-500">Packet Load:</span>
@@ -700,7 +770,7 @@ export default function Dashboard() {
                       <td className="py-2.5 px-2 text-slate-500">{tx.id}</td>
                       <td className="py-2.5 px-2 text-slate-400">{tx.senderVpa}</td>
                       <td className="py-2.5 px-2 text-slate-400">{tx.receiverVpa}</td>
-                      <td className="py-2.5 px-2 text-right text-emerald-405 font-bold">INR {tx.amount.toFixed(2)}</td>
+                      <td className="py-2.5 px-2 text-right text-emerald-450 font-bold">INR {tx.amount.toFixed(2)}</td>
                       <td className="py-2.5 px-2 text-center">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-bold border inline-block ${
